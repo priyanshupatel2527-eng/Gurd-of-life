@@ -1,0 +1,93 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Published HTTPS URL of your GUARD OF LIFE app (recommended so API, Auth & WebSockets work)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Capacitor Android packages
+        run: npm install --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Configure Capacitor for CI build
+        env:
+          APP_URL: ${{ inputs.app_url }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const rawUrl = (process.env.APP_URL || '').trim();
+            const config = {
+              appId: 'in.guardoflife.app',
+              appName: 'GUARD OF LIFE',
+              webDir: 'dist',
+              server: {
+                androidScheme: 'https'
+              },
+              android: {
+                backgroundColor: '#0B1426',
+                allowMixedContent: false
+              }
+            };
+            if (rawUrl) {
+              if (!rawUrl.startsWith('https://')) {
+                console.error('app_url must start with https://');
+                process.exit(1);
+              }
+              config.server.url = rawUrl;
+              config.server.cleartext = false;
+            }
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2));
+            if (fs.existsSync('capacitor.config.ts')) fs.unlinkSync('capacitor.config.ts');
+          "
+
+      - name: Add and sync Android platform
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK output
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk guard-of-life.apk
+
+      - name: Upload downloadable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: guard-of-life-apk
+          path: guard-of-life.apk
+          retention-days: 30

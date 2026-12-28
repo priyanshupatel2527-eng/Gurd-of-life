@@ -1,0 +1,6 @@
+{
+  "name": "GUARD OF LIFE",
+  "description": "Your Safety. Your Support. Your Companion. India-wide on-demand personal security, personal assistance, and professional companionship marketplace.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
