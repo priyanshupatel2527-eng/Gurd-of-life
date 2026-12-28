@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { formatINR, groupLabel, statusColorClass, statusLabel } from '../lib/format.ts';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch, sendVerificationEmail } from '../lib/firebase.ts';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import type {
   BookingItem,
@@ -39,7 +39,7 @@ export function ProviderApp({
   onOpenSos,
   realtimeTick,
 }: ProviderAppProps) {
-  const { profile, signIn, refreshProfile } = useAuth();
+  const { firebaseUser, profile, signIn, refreshProfile, reloadVerificationStatus } = useAuth();
   const [provider, setProvider] = useState<Record<string, unknown> | null>(null);
   const [documents, setDocuments] = useState<ProviderDocument[]>([]);
   const [bookings, setBookings] = useState<BookingItem[]>([]);
@@ -260,6 +260,53 @@ export function ProviderApp({
             the server and never shown publicly. Security/Bodyguard listings go live only after
             PSARA verification.
           </p>
+        </div>
+
+        <div className="p-4 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <p className="font-semibold text-[#0B1426]">
+              Email Verification ({profile.email})
+            </p>
+            <p
+              className={
+                firebaseUser?.emailVerified || profile.emailVerified
+                  ? 'text-emerald-700 font-medium mt-0.5'
+                  : 'text-amber-700 font-medium mt-0.5'
+              }
+            >
+              {firebaseUser?.emailVerified || profile.emailVerified
+                ? 'Verified via email link / Google Sign-In.'
+                : 'Pending — open your email inbox and click the verification link.'}
+            </p>
+          </div>
+          {!(firebaseUser?.emailVerified || profile.emailVerified) && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await sendVerificationEmail();
+                    setMessage('Verification link resent to your email inbox.');
+                  } catch {
+                    setMessage('Please wait a moment before requesting another link.');
+                  }
+                }}
+                className="min-h-[34px] px-3 rounded-lg bg-[#0B1426] text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Resend Email
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await reloadVerificationStatus();
+                  setMessage('Email verification status refreshed.');
+                }}
+                className="min-h-[34px] px-3 rounded-lg border border-slate-300 text-[#0B1426] text-[11px] font-semibold cursor-pointer"
+              >
+                Refresh
+              </button>
+            </div>
+          )}
         </div>
 
         {message && (

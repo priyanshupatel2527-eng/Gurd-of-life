@@ -90,6 +90,7 @@ export interface UserProfile {
   id: number;
   uid: string;
   email: string;
+  emailVerified?: boolean;
   fullName: string;
   mobile: string;
   mobileVerified: boolean;

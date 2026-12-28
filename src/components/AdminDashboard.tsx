@@ -38,7 +38,7 @@ export function AdminDashboard({
   onConfigUpdated,
   realtimeTick,
 }: AdminDashboardProps) {
-  const { profile, signIn } = useAuth();
+  const { profile, signIn, signOutUser } = useAuth();
   const [section, setSection] = useState<AdminSection>('overview');
   const [kpis, setKpis] = useState<Record<string, number>>({});
   const [config, setConfig] = useState<PlatformConfig>({
@@ -58,6 +58,7 @@ export function AdminDashboard({
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
   const [newCity, setNewCity] = useState({ name: '', state: '', lat: '26.8467', lng: '80.9462' });
   const [broadcast, setBroadcast] = useState({ title: '', body: '' });
+  const [docNotes, setDocNotes] = useState<Record<number, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadSection = useCallback(async () => {
@@ -122,12 +123,34 @@ export function AdminDashboard({
 
   if (profile.role !== 'admin') {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-3">
+      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+        <ShieldCheck className="w-12 h-12 text-[#C9A227] mx-auto" />
         <h1 className="font-display font-bold text-xl text-[#0B1426]">Administrator Access Required</h1>
-        <p className="text-sm text-slate-600">
-          Your signed-in account ({profile.email}) does not have admin privileges. Switch back to
-          the Customer or Provider portal above.
+        <p className="text-sm text-slate-600 leading-relaxed">
+          You are currently signed in as <strong>{profile.email}</strong> (role:{' '}
+          <strong className="uppercase">{profile.role}</strong>), which does not have admin access.
+          Switch to your authorized administrator Google account (e.g.{' '}
+          <strong className="font-mono text-xs">manshuusystuum@gmail.com</strong>).
         </p>
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <button
+            type="button"
+            onClick={async () => {
+              await signOutUser();
+              await signIn();
+            }}
+            className="min-h-[44px] px-6 rounded-xl bg-[#0B1426] text-white text-sm font-semibold cursor-pointer hover:bg-[#13223D]"
+          >
+            Switch Google Account
+          </button>
+          <button
+            type="button"
+            onClick={signOutUser}
+            className="min-h-[44px] px-5 rounded-xl border border-slate-300 text-slate-700 text-sm font-medium cursor-pointer hover:bg-slate-50"
+          >
+            Sign Out
+          </button>
+        </div>
       </div>
     );
   }
@@ -142,90 +165,161 @@ export function AdminDashboard({
       guardianApprovalStatus?: string;
     },
   ) => {
-    const res = await authFetch(`/api/admin/providers/${id}/verify`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    setNotice(res.ok ? 'Provider verification updated and logged.' : data.error);
-    loadSection();
+    try {
+      const res = await authFetch(`/api/admin/providers/${id}/verify`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(res.ok ? 'Provider verification updated and logged.' : data.error || 'Update failed.');
+      loadSection();
+    } catch {
+      setNotice('Network error while updating provider verification.');
+    }
+  };
+
+  const reviewDocument = async (docId: number, status: 'verified' | 'rejected') => {
+    try {
+      const res = await authFetch(`/api/admin/documents/${docId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          reviewNotes: (docNotes[docId] ?? '').trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(
+        res.ok
+          ? `Document marked ${status} and synced with provider profile.`
+          : data.error || 'Unable to review document.',
+      );
+      if (res.ok) {
+        setDocNotes((prev) => ({ ...prev, [docId]: '' }));
+        loadSection();
+      }
+    } catch {
+      setNotice('Network error while reviewing document.');
+    }
   };
 
   const toggleUserSuspend = async (id: number, isSuspended: boolean) => {
-    const res = await authFetch(`/api/admin/users/${id}/suspend`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isSuspended }),
-    });
-    if (res.ok) {
-      setNotice(`Account ${isSuspended ? 'suspended' : 'restored'}.`);
-      loadSection();
+    try {
+      const res = await authFetch(`/api/admin/users/${id}/suspend`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isSuspended }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(
+        res.ok ? `Account ${isSuspended ? 'suspended' : 'restored'}.` : data.error || 'Update failed.',
+      );
+      if (res.ok) loadSection();
+    } catch {
+      setNotice('Network error while updating account status.');
     }
   };
 
   const updateIncident = async (id: number, status: 'acknowledged' | 'resolved') => {
-    const res = await authFetch(`/api/admin/emergencies/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      setNotice(`Emergency incident marked ${status}.`);
-      loadSection();
+    try {
+      const res = await authFetch(`/api/admin/emergencies/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(res.ok ? `Emergency incident marked ${status}.` : data.error || 'Update failed.');
+      if (res.ok) loadSection();
+    } catch {
+      setNotice('Network error while updating emergency incident.');
     }
   };
 
   const updatePayout = async (id: number, status: 'completed' | 'failed') => {
-    const res = await authFetch(`/api/admin/payouts/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      setNotice(`Payout marked ${status}.`);
-      loadSection();
+    try {
+      const res = await authFetch(`/api/admin/payouts/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(res.ok ? `Payout marked ${status}.` : data.error || 'Update failed.');
+      if (res.ok) loadSection();
+    } catch {
+      setNotice('Network error while updating payout.');
+    }
+  };
+
+  const updateComplaint = async (id: number, status: 'investigating' | 'resolved' | 'dismissed') => {
+    try {
+      const res = await authFetch(`/api/admin/complaints/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(res.ok ? `Complaint marked ${status}.` : data.error || 'Update failed.');
+      if (res.ok) loadSection();
+    } catch {
+      setNotice('Network error while updating complaint.');
     }
   };
 
   const saveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await authFetch('/api/admin/config', {
-      method: 'PATCH',
-      body: JSON.stringify(config),
-    });
-    const data = await res.json();
-    setNotice(res.ok ? 'Platform settings and APK download URL updated.' : data.error);
-    onConfigUpdated();
+    try {
+      const res = await authFetch('/api/admin/config', {
+        method: 'PATCH',
+        body: JSON.stringify(config),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(
+        res.ok
+          ? 'Platform settings and APK download URL updated.'
+          : data.error || 'Unable to save configuration.',
+      );
+      if (res.ok) onConfigUpdated();
+    } catch {
+      setNotice('Network error while saving configuration.');
+    }
   };
 
   const addCity = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await authFetch('/api/admin/cities', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: newCity.name,
-        state: newCity.state,
-        lat: Number(newCity.lat),
-        lng: Number(newCity.lng),
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setNewCity({ name: '', state: '', lat: '26.8467', lng: '80.9462' });
-      setNotice('New service city added.');
-      onConfigUpdated();
-    } else {
-      setNotice(data.error);
+    try {
+      const res = await authFetch('/api/admin/cities', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newCity.name,
+          state: newCity.state,
+          lat: Number(newCity.lat),
+          lng: Number(newCity.lng),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNewCity({ name: '', state: '', lat: '26.8467', lng: '80.9462' });
+        setNotice('New service city added.');
+        onConfigUpdated();
+      } else {
+        setNotice(data.error || 'Unable to add city.');
+      }
+    } catch {
+      setNotice('Network error while adding city.');
     }
   };
 
   const sendBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await authFetch('/api/admin/notifications/broadcast', {
-      method: 'POST',
-      body: JSON.stringify(broadcast),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setBroadcast({ title: '', body: '' });
-      setNotice(`Broadcast notification sent to ${data.sentCount} users.`);
+    try {
+      const res = await authFetch('/api/admin/notifications/broadcast', {
+        method: 'POST',
+        body: JSON.stringify(broadcast),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setBroadcast({ title: '', body: '' });
+        setNotice(`Broadcast notification sent to ${data.sentCount} users.`);
+      } else {
+        setNotice(data.error || 'Unable to send broadcast.');
+      }
+    } catch {
+      setNotice('Network error while sending notification.');
     }
   };
 
@@ -341,15 +435,43 @@ export function AdminDashboard({
 
         {section === 'providers' && (
           <div className="space-y-4">
-            <h1 className="font-display font-bold text-2xl text-[#0B1426]">
-              Provider & PSARA Verification Queue
-            </h1>
-            <div className="space-y-3">
+            <div>
+              <h1 className="font-display font-bold text-2xl text-[#0B1426]">
+                Provider & Document Cross-Verification
+              </h1>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                Manually cross-check reference numbers before approving (official government APIs
+                require separate entity onboarding / API Setu approval). Security guards cannot be
+                approved until PSARA is verified.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-2">
+                {[
+                  ['DigiLocker', 'https://www.digilocker.gov.in'],
+                  ['UIDAI myAadhaar', 'https://myaadhaar.uidai.gov.in'],
+                  ['PSARA Portal', 'https://psara.gov.in'],
+                ].map(([label, href]) => (
+                  <a
+                    key={label}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-[#0B1426] hover:border-[#C9A227] hover:text-[#9E7C16]"
+                  >
+                    Open {label} ↗
+                  </a>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-4">
               {providers.map((p) => {
                 const id = Number(p.id);
                 const isSecurity = p.parentGroup === 'security';
+                const isFemale = p.gender === 'female';
+                const docs = Array.isArray(p.documents)
+                  ? (p.documents as Array<Record<string, unknown>>)
+                  : [];
                 return (
-                  <div key={id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <div key={id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <h3 className="font-display font-bold text-base text-[#0B1426]">
@@ -360,21 +482,99 @@ export function AdminDashboard({
                           {String(p.gender)}
                         </p>
                         <p className="text-[11px] font-mono text-slate-500 mt-1">
-                          Aadhaar: {String(p.aadhaarMasked)} · Bank: {String(p.bankAccountMasked)}
+                          Aadhaar: {String(p.aadhaarMasked)} ({statusLabel(String(p.aadhaarStatus))}) ·
+                          Police: {statusLabel(String(p.policeVerificationStatus))} · Bank:{' '}
+                          {String(p.bankAccountMasked)}
                           {isSecurity ? ` · PSARA Ref: ${String(p.psaraLicenseRef || 'Missing')}` : ''}
                         </p>
                       </div>
-                      <div className="text-right text-xs">
+                      <div className="text-right text-xs space-y-0.5">
                         <p className={`font-semibold ${statusColorClass(String(p.verificationStatus))}`}>
                           {statusLabel(String(p.verificationStatus))}
                         </p>
                         {isSecurity && (
-                          <p className={`mt-0.5 ${statusColorClass(String(p.psaraLicenseStatus))}`}>
+                          <p className={statusColorClass(String(p.psaraLicenseStatus))}>
                             PSARA: {statusLabel(String(p.psaraLicenseStatus))}
+                          </p>
+                        )}
+                        {isFemale && p.guardianApprovalStatus !== 'not_required' && (
+                          <p className={statusColorClass(String(p.guardianApprovalStatus))}>
+                            Guardian: {statusLabel(String(p.guardianApprovalStatus))}
                           </p>
                         )}
                       </div>
                     </div>
+
+                    {/* Submitted Documents Cross-Verification List */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                        Submitted Documents ({docs.length})
+                      </p>
+                      {docs.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          No documents uploaded yet by this provider.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {docs.map((doc) => {
+                            const docId = Number(doc.id);
+                            const docStatus = String(doc.status);
+                            return (
+                              <div
+                                key={docId}
+                                className="bg-white border border-slate-200 rounded-lg p-3 flex flex-col gap-2 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="font-semibold text-[#0B1426] uppercase">
+                                      {String(doc.docType).replaceAll('_', ' ')}
+                                    </span>{' '}
+                                    <span className="text-slate-500">· {String(doc.fileName)}</span>
+                                    <p className="font-mono text-[11px] text-slate-600 mt-0.5">
+                                      Ref: {String(doc.maskedReference || 'Not provided')}
+                                    </p>
+                                    {Boolean(doc.reviewNotes) && (
+                                      <p className="text-[11px] text-slate-500 mt-0.5">
+                                        Note: {String(doc.reviewNotes)}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className={`font-semibold ${statusColorClass(docStatus)}`}>
+                                    {statusLabel(docStatus)}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="text"
+                                    placeholder="Cross-check note (e.g. Verified on DigiLocker / PCC portal)"
+                                    value={docNotes[docId] ?? ''}
+                                    onChange={(e) =>
+                                      setDocNotes((prev) => ({ ...prev, [docId]: e.target.value }))
+                                    }
+                                    className="flex-1 min-w-[180px] min-h-[34px] px-2.5 rounded border border-slate-300 text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => reviewDocument(docId, 'verified')}
+                                    className="min-h-[34px] px-3 rounded bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Verify Doc
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => reviewDocument(docId, 'rejected')}
+                                    className="min-h-[34px] px-3 rounded border border-red-200 text-red-700 text-[11px] font-semibold cursor-pointer hover:bg-red-50"
+                                  >
+                                    Reject Doc
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
                       {isSecurity && p.psaraLicenseStatus !== 'verified' && (
                         <button
@@ -390,6 +590,20 @@ export function AdminDashboard({
                           className="min-h-[36px] px-3 rounded-lg bg-[#C9A227] text-[#0B1426] text-xs font-semibold cursor-pointer"
                         >
                           Verify PSARA & Police
+                        </button>
+                      )}
+                      {isFemale && p.guardianApprovalStatus === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            verifyProvider(id, {
+                              verificationStatus: String(p.verificationStatus),
+                              guardianApprovalStatus: 'approved',
+                            })
+                          }
+                          className="min-h-[36px] px-3 rounded-lg border border-[#C9A227] text-[#0B1426] text-xs font-semibold cursor-pointer"
+                        >
+                          Approve Guardian Consent
                         </button>
                       )}
                       <button
@@ -619,13 +833,53 @@ export function AdminDashboard({
 
         {section === 'complaints' && (
           <div className="space-y-3">
-            {complaintsList.map((c) => (
-              <div key={String(c.id)} className="bg-white border border-slate-200 rounded-xl p-4 text-xs">
-                <p className="font-semibold text-[#0B1426] uppercase">{String(c.category)}</p>
-                <p className="text-slate-700 mt-1">{String(c.description)}</p>
-                <p className="text-slate-500 mt-1">Status: {statusLabel(String(c.status))}</p>
-              </div>
-            ))}
+            {complaintsList.map((c) => {
+              const cid = Number(c.id);
+              const cstatus = String(c.status);
+              return (
+                <div
+                  key={cid}
+                  className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-start justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <p className="font-semibold text-[#0B1426] uppercase">{String(c.category)}</p>
+                    <p className="text-slate-700 mt-1">{String(c.description)}</p>
+                    <p className={`mt-1 font-medium ${statusColorClass(cstatus)}`}>
+                      Status: {statusLabel(cstatus)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {cstatus === 'open' && (
+                      <button
+                        type="button"
+                        onClick={() => updateComplaint(cid, 'investigating')}
+                        className="min-h-[34px] px-3 rounded-lg bg-amber-600 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Investigate
+                      </button>
+                    )}
+                    {cstatus !== 'resolved' && (
+                      <button
+                        type="button"
+                        onClick={() => updateComplaint(cid, 'resolved')}
+                        className="min-h-[34px] px-3 rounded-lg bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Resolve
+                      </button>
+                    )}
+                    {cstatus !== 'dismissed' && cstatus !== 'resolved' && (
+                      <button
+                        type="button"
+                        onClick={() => updateComplaint(cid, 'dismissed')}
+                        className="min-h-[34px] px-3 rounded-lg border border-slate-300 text-slate-700 text-[11px] font-medium cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
             {complaintsList.length === 0 && (
               <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
                 No complaints filed.

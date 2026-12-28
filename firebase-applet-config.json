@@ -3,6 +3,7 @@
   "appId": "1:709264022499:web:2825af5eeab1bb00055ed6",
   "apiKey": "AIzaSyAKVZQJAWv2tLBT4Gb71msR4pKqKSAjz7k",
   "authDomain": "symbolic-vim-jtpdm.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-guardoflife-21d59ed2-4482-4e49-bd32-f389295546a2",
   "storageBucket": "symbolic-vim-jtpdm.firebasestorage.app",
   "messagingSenderId": "709264022499",
   "measurementId": "",

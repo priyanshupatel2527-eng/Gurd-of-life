@@ -47,7 +47,7 @@ export function LegalModal({ open, onClose, initialTab = 'privacy' }: LegalModal
   const current = POLICIES.find((p) => p.id === active) ?? POLICIES[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#070E1C]/70 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#070E1C]/70 backdrop-blur-sm p-4">
       <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl overflow-hidden max-h-[88vh] flex flex-col">
         <div className="px-6 py-4 bg-[#0B1426] text-white flex items-center justify-between">
           <h2 className="font-display font-semibold text-base">Legal, Safety & Compliance</h2>

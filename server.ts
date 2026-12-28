@@ -471,6 +471,7 @@ async function bootstrap() {
           id: user.id,
           uid: user.uid,
           email: user.email,
+          emailVerified: Boolean(req.firebaseUser?.email_verified),
           fullName: user.fullName,
           mobile: user.mobile ? maskIdentifier(user.mobile, 4) : '',
           mobileVerified: user.mobileVerified,
@@ -540,15 +541,20 @@ async function bootstrap() {
         .where(eq(users.id, req.dbUser!.id))
         .returning();
 
+      const emailVerified = Boolean(req.firebaseUser?.email_verified);
       await pushNotification(
         updated.id,
         'Welcome to GUARD OF LIFE',
-        'Your customer profile is saved. SMS OTP verification activates once an SMS gateway is configured.',
+        emailVerified
+          ? 'Your customer profile is saved and your email is verified.'
+          : 'Your customer profile is saved. Please verify your email using the verification link sent to your inbox.',
         'system',
       );
       res.json({
-        user: updated,
-        otpNotice: 'Mobile OTP verification is pending SMS gateway configuration (MSG91 / Firebase Phone Auth).',
+        user: { ...updated, emailVerified },
+        otpNotice: emailVerified
+          ? 'Email verified. Optional mobile SMS OTP can be enabled later.'
+          : 'Please verify your email via the link sent to your inbox (SMS OTP is optional and not enabled yet).',
       });
     } catch (error) {
       console.error('Customer registration error:', error);
@@ -2223,6 +2229,85 @@ async function bootstrap() {
     } catch (error) {
       console.error('Admin verify provider error:', error);
       res.status(500).json({ error: 'Unable to update verification.' });
+    }
+  });
+
+  app.patch('/api/admin/documents/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid document ID.' });
+        return;
+      }
+      const schema = z.object({
+        status: z.enum(['pending', 'verified', 'rejected']),
+        reviewNotes: z.string().trim().max(500).optional().default(''),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid document verification payload.' });
+        return;
+      }
+
+      const [existingDoc] = await db
+        .select()
+        .from(providerDocuments)
+        .where(eq(providerDocuments.id, id))
+        .limit(1);
+      if (!existingDoc) {
+        res.status(404).json({ error: 'Document not found.' });
+        return;
+      }
+
+      const [updatedDoc] = await db
+        .update(providerDocuments)
+        .set({
+          status: parsed.data.status,
+          reviewNotes: parsed.data.reviewNotes,
+        })
+        .where(eq(providerDocuments.id, id))
+        .returning();
+
+      const statusSync: {
+        aadhaarStatus?: string;
+        policeVerificationStatus?: string;
+        psaraLicenseStatus?: string;
+        updatedAt: Date;
+      } = { updatedAt: new Date() };
+      if (existingDoc.docType === 'aadhaar') {
+        statusSync.aadhaarStatus = parsed.data.status;
+      } else if (existingDoc.docType === 'police_verification') {
+        statusSync.policeVerificationStatus = parsed.data.status;
+      } else if (existingDoc.docType === 'psara_license') {
+        statusSync.psaraLicenseStatus = parsed.data.status;
+      }
+      const [updatedProvider] = await db
+        .update(providerProfiles)
+        .set(statusSync)
+        .where(eq(providerProfiles.id, existingDoc.providerId))
+        .returning();
+
+      await writeAudit(
+        { id: req.dbUser!.id, email: req.dbUser!.email },
+        'DOCUMENT_REVIEWED',
+        'provider_document',
+        id,
+        `Provider=${existingDoc.providerId}, Type=${existingDoc.docType}, Status=${parsed.data.status}${parsed.data.reviewNotes ? `, Notes=${parsed.data.reviewNotes}` : ''}`,
+      );
+
+      if (updatedProvider) {
+        await pushNotification(
+          updatedProvider.userId,
+          `Document ${parsed.data.status === 'verified' ? 'Verified' : parsed.data.status === 'rejected' ? 'Rejected' : 'Updated'}`,
+          `${existingDoc.docType.replaceAll('_', ' ')} (${existingDoc.fileName}) marked ${parsed.data.status}.${parsed.data.reviewNotes ? ` Note: ${parsed.data.reviewNotes}` : ''}`,
+          'verification',
+        );
+      }
+
+      res.json({ document: updatedDoc, provider: updatedProvider });
+    } catch (error) {
+      console.error('Admin review document error:', error);
+      res.status(500).json({ error: 'Unable to review document.' });
     }
   });
 

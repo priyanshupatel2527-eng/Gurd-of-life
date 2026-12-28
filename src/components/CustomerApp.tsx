@@ -24,7 +24,7 @@ import {
   verificationLabel,
 } from '../lib/format.ts';
 import { EXTENSIBLE_LANGUAGES, SUPPORTED_LANGUAGES, t, type LanguageCode } from '../lib/i18n.ts';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch, sendVerificationEmail } from '../lib/firebase.ts';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { LocationMap } from './LocationMap.tsx';
 import { BookingModal } from './BookingModal.tsx';
@@ -91,7 +91,7 @@ export function CustomerApp({
   onSwitchRole,
   realtimeTick,
 }: CustomerAppProps) {
-  const { profile, signIn, refreshProfile } = useAuth();
+  const { firebaseUser, profile, signIn, refreshProfile, reloadVerificationStatus } = useAuth();
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [cityFilter, setCityFilter] = useState<string>('All India');
@@ -1157,6 +1157,53 @@ export function CustomerApp({
               onSubmit={submitRegistration}
               className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
             >
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <p className="font-semibold text-[#0B1426]">
+                    Email Verification ({profile.email})
+                  </p>
+                  <p
+                    className={
+                      firebaseUser?.emailVerified || profile.emailVerified
+                        ? 'text-emerald-700 font-medium mt-0.5'
+                        : 'text-amber-700 font-medium mt-0.5'
+                    }
+                  >
+                    {firebaseUser?.emailVerified || profile.emailVerified
+                      ? 'Verified via email link / Google Sign-In.'
+                      : 'Pending — click the link sent to your email inbox to verify.'}
+                  </p>
+                </div>
+                {!(firebaseUser?.emailVerified || profile.emailVerified) && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await sendVerificationEmail();
+                          setRegNotice('Verification link resent to your email inbox.');
+                        } catch {
+                          setRegNotice('Please wait a moment before requesting another link.');
+                        }
+                      }}
+                      className="min-h-[34px] px-3 rounded-lg bg-[#0B1426] text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Resend Email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await reloadVerificationStatus();
+                        setRegNotice('Email verification status refreshed.');
+                      }}
+                      className="min-h-[34px] px-3 rounded-lg border border-slate-300 text-[#0B1426] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-[#0B1426] mb-1">Full Name</label>
@@ -1178,6 +1225,11 @@ export function CustomerApp({
                     placeholder="9876543210"
                     className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm font-mono"
                   />
+                  <p className="text-[11px] mt-1 text-slate-500">
+                    {profile.mobileVerified
+                      ? 'Mobile OTP verified.'
+                      : 'Active verification uses Email (free). Optional SMS OTP can be connected later.'}
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#0B1426] mb-1">Gender</label>

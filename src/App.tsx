@@ -19,6 +19,9 @@ import { ChatDrawer } from './components/ChatDrawer.tsx';
 import { LegalModal } from './components/LegalModal.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+import { AuthModal } from './components/AuthModal.tsx';
+import { OnboardingPermissionsModal } from './components/OnboardingPermissionsModal.tsx';
+import { sendVerificationEmail } from './lib/firebase.ts';
 import type {
   AppInterface,
   IntegrationStatus,
@@ -28,7 +31,19 @@ import type {
 } from './lib/types.ts';
 
 function GuardShell() {
-  const { profile, signIn, signOutUser, authError, clearAuthError } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    signIn,
+    signOutUser,
+    authError,
+    clearAuthError,
+    authModalOpen,
+    closeAuthModal,
+    refreshProfile,
+    reloadVerificationStatus,
+  } = useAuth();
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [appMode, setAppMode] = useState<AppInterface>('customer');
   const [customerTab, setCustomerTab] = useState<string>('discover');
   const [lang, setLang] = useState<LanguageCode>('en');
@@ -239,6 +254,42 @@ function GuardShell() {
         </div>
       )}
 
+      {firebaseUser && !firebaseUser.emailVerified && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Please verify your email (<strong>{firebaseUser.email}</strong>) using the link sent to
+            your inbox.
+            {verifyMsg ? ` · ${verifyMsg}` : ''}
+          </span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await sendVerificationEmail();
+                  setVerifyMsg('Link resent.');
+                } catch {
+                  setVerifyMsg('Wait a moment before resending.');
+                }
+              }}
+              className="font-semibold underline cursor-pointer"
+            >
+              Resend Link
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await reloadVerificationStatus();
+                setVerifyMsg('Status refreshed.');
+              }}
+              className="font-semibold text-[#0B1426] underline cursor-pointer"
+            >
+              I Verified — Refresh
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Active Interface */}
       <main className="flex-1">
         {appMode === 'customer' && (
@@ -366,6 +417,15 @@ function GuardShell() {
         onClose={() => setLegalState((s) => ({ ...s, open: false }))}
         initialTab={legalState.tab}
       />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={closeAuthModal}
+        onAuthenticated={refreshProfile}
+        onOpenLegal={(tab) => setLegalState({ open: true, tab })}
+      />
+
+      <OnboardingPermissionsModal onOpenLegal={(tab) => setLegalState({ open: true, tab })} />
     </div>
   );
 }

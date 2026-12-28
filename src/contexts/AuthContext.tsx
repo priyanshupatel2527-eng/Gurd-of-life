@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { auth, authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import { auth, authFetch, logOut } from '../lib/firebase.ts';
 import type { UserProfile } from '../lib/types.ts';
 
 interface AuthContextValue {
@@ -17,9 +17,12 @@ interface AuthContextValue {
   unreadNotifications: number;
   loading: boolean;
   authError: string | null;
+  authModalOpen: boolean;
   signIn: () => Promise<void>;
+  closeAuthModal: () => void;
   signOutUser: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  reloadVerificationStatus: () => Promise<void>;
   clearAuthError: () => void;
 }
 
@@ -32,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const refreshProfile = useCallback(async () => {
     const current = auth.currentUser;
@@ -43,15 +47,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     try {
       const res = await authFetch('/api/me');
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setAuthError(
+          typeof errData?.error === 'string'
+            ? errData.error
+            : `Unable to load your account (HTTP ${res.status}).`,
+        );
+        return;
+      }
       const data = await res.json();
+      setAuthError(null);
       setProfile(data.user ?? null);
       setProviderProfile(data.providerProfile ?? null);
       setUnreadNotifications(Number(data.unreadNotifications ?? 0));
     } catch (err) {
       console.error('Failed to sync profile:', err);
+      setAuthError('Network error while loading your account. Please retry.');
     }
   }, []);
+
+  const reloadVerificationStatus = useCallback(async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    setFirebaseUser(auth.currentUser);
+    await refreshProfile();
+  }, [refreshProfile]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -70,15 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async () => {
     setAuthError(null);
-    try {
-      await signInWithGoogle();
-      await refreshProfile();
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to complete sign-in. Please allow popups and retry.';
-      setAuthError(message);
-    }
-  }, [refreshProfile]);
+    setAuthModalOpen(true);
+  }, []);
 
   const signOutUser = useCallback(async () => {
     await logOut();
@@ -96,9 +111,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unreadNotifications,
         loading,
         authError,
+        authModalOpen,
         signIn,
+        closeAuthModal: () => setAuthModalOpen(false),
         signOutUser,
         refreshProfile,
+        reloadVerificationStatus,
         clearAuthError: () => setAuthError(null),
       }}
     >

@@ -12,9 +12,12 @@ export interface AuthRequest extends Request {
   dbUser?: DbUser;
 }
 
-const DEFAULT_ADMIN_EMAIL = (
-  process.env['ADMIN_EMAIL'] || 'manshuusystuum@gmail.com'
-).toLowerCase();
+const ADMIN_EMAILS = new Set(
+  (process.env['ADMIN_EMAILS'] || process.env['ADMIN_EMAIL'] || 'manshuusystuum@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+);
 
 export async function upsertUserFromToken(decoded: DecodedIdToken): Promise<DbUser> {
   const uid = decoded.uid;
@@ -23,7 +26,7 @@ export async function upsertUserFromToken(decoded: DecodedIdToken): Promise<DbUs
     typeof decoded.name === 'string' && decoded.name.trim() ? decoded.name.trim() : '';
   const picture =
     typeof decoded.picture === 'string' && decoded.picture.trim() ? decoded.picture.trim() : '';
-  const isOwnerAdmin = Boolean(email && email === DEFAULT_ADMIN_EMAIL);
+  const isOwnerAdmin = Boolean(email && ADMIN_EMAILS.has(email));
 
   try {
     const existing = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
