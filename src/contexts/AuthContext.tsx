@@ -7,7 +7,13 @@ import {
   type ReactNode,
 } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { auth, authFetch, logOut } from '../lib/firebase.ts';
+import {
+  auth,
+  authFetch,
+  clearOtpSessionToken,
+  getOtpSessionToken,
+  logOut,
+} from '../lib/firebase.ts';
 import type { UserProfile } from '../lib/types.ts';
 
 interface AuthContextValue {
@@ -39,7 +45,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     const current = auth.currentUser;
-    if (!current) {
+    const otpToken = getOtpSessionToken();
+    if (!current && !otpToken) {
       setProfile(null);
       setProviderProfile(null);
       setUnreadNotifications(0);
@@ -48,6 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await authFetch('/api/me');
       if (!res.ok) {
+        if (res.status === 401 && !current && otpToken) {
+          clearOtpSessionToken();
+          setProfile(null);
+          setProviderProfile(null);
+          setUnreadNotifications(0);
+          return;
+        }
         const errData = await res.json().catch(() => ({}));
         setAuthError(
           typeof errData?.error === 'string'
@@ -78,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-      if (user) {
+      if (user || getOtpSessionToken()) {
         await refreshProfile();
       } else {
         setProfile(null);

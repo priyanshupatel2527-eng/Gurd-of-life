@@ -254,7 +254,7 @@ function GuardShell() {
         </div>
       )}
 
-      {firebaseUser && !firebaseUser.emailVerified && (
+      {firebaseUser && !firebaseUser.emailVerified && !profile?.emailVerified && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
           <span>
             Please verify your email (<strong>{firebaseUser.email}</strong>) using the link sent to

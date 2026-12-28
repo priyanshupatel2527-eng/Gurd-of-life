@@ -5,6 +5,7 @@ import {
   Bell,
   Download,
   FileText,
+  Mail,
   MapPin,
   Settings,
   ShieldCheck,
@@ -12,8 +13,9 @@ import {
   Wallet,
 } from 'lucide-react';
 import { formatINR, groupLabel, statusColorClass, statusLabel } from '../lib/format.ts';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch, sendVerificationEmail } from '../lib/firebase.ts';
 import { useAuth } from '../contexts/AuthContext.tsx';
+import { AdminGmailPanel } from './AdminGmailPanel.tsx';
 import type { EmergencyIncident, IntegrationStatus, PlatformConfig } from '../lib/types.ts';
 
 interface AdminDashboardProps {
@@ -31,6 +33,7 @@ type AdminSection =
   | 'payouts'
   | 'complaints'
   | 'config'
+  | 'gmail'
   | 'audit';
 
 function formatDateTime(value: unknown): string {
@@ -53,7 +56,8 @@ export function AdminDashboard({
   onConfigUpdated,
   realtimeTick,
 }: AdminDashboardProps) {
-  const { profile, signIn, signOutUser } = useAuth();
+  const { firebaseUser, profile, signIn, signOutUser, reloadVerificationStatus } = useAuth();
+  const [verifyStatus, setVerifyStatus] = useState<string | null>(null);
   const [section, setSection] = useState<AdminSection>('overview');
   const [kpis, setKpis] = useState<Record<string, number>>({});
   const [config, setConfig] = useState<PlatformConfig>({
@@ -137,16 +141,64 @@ export function AdminDashboard({
   }
 
   if (profile.role !== 'admin') {
+    const emailUnverified = Boolean(
+      firebaseUser && !firebaseUser.emailVerified && !profile.emailVerified,
+    );
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
         <ShieldCheck className="w-12 h-12 text-[#C9A227] mx-auto" />
-        <h1 className="font-display font-bold text-xl text-[#0B1426]">Administrator Access Required</h1>
+        <h1 className="font-display font-bold text-xl text-[#0B1426]">
+          {emailUnverified ? 'Verify Your Email First' : 'Administrator Access Required'}
+        </h1>
         <p className="text-sm text-slate-600 leading-relaxed">
-          You are currently signed in as <strong>{profile.email}</strong> (role:{' '}
-          <strong className="uppercase">{profile.role}</strong>), which does not have administrator
-          access. Sign in with the authorized owner account to continue.
+          {emailUnverified ? (
+            <>
+              You are signed in as <strong>{profile.email}</strong>, but your email is not verified
+              yet. For security, administrator access only unlocks after you verify your email via
+              the inbox link, 6-digit Email OTP, or <strong>Continue with Google</strong>.
+            </>
+          ) : (
+            <>
+              You are currently signed in as <strong>{profile.email}</strong> (role:{' '}
+              <strong className="uppercase">{profile.role}</strong>), which does not have
+              administrator access. Sign in with the authorized owner account to continue.
+            </>
+          )}
         </p>
+        {verifyStatus && (
+          <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 inline-block">
+            {verifyStatus}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          {emailUnverified && (
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await sendVerificationEmail();
+                    setVerifyStatus('Verification link sent to your email inbox.');
+                  } catch {
+                    setVerifyStatus('Please wait a moment before requesting another link.');
+                  }
+                }}
+                className="min-h-[44px] px-5 rounded-xl bg-[#C9A227] text-[#0B1426] text-sm font-semibold cursor-pointer hover:bg-[#DFBC4F]"
+              >
+                Send Verification Link
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await reloadVerificationStatus();
+                  setVerifyStatus('Verification status refreshed.');
+                }}
+                className="min-h-[44px] px-5 rounded-xl border border-[#0B1426] text-[#0B1426] text-sm font-semibold cursor-pointer hover:bg-slate-50"
+              >
+                I Verified — Refresh
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={async () => {
@@ -155,7 +207,7 @@ export function AdminDashboard({
             }}
             className="min-h-[44px] px-6 rounded-xl bg-[#0B1426] text-white text-sm font-semibold cursor-pointer hover:bg-[#13223D]"
           >
-            Switch Google Account
+            {emailUnverified ? 'Sign In with Google / OTP' : 'Switch Account'}
           </button>
           <button
             type="button"
@@ -364,6 +416,7 @@ export function AdminDashboard({
     { id: 'payouts', label: 'Payouts', icon: Wallet },
     { id: 'complaints', label: 'Complaints', icon: Bell },
     { id: 'config', label: 'Config & Cities', icon: Settings },
+    { id: 'gmail', label: 'Gmail Console', icon: Mail },
     { id: 'audit', label: 'Audit Logs', icon: MapPin },
   ];
 
@@ -1136,6 +1189,8 @@ export function AdminDashboard({
             </div>
           </div>
         )}
+
+        {section === 'gmail' && <AdminGmailPanel />}
 
         {section === 'audit' && (
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

@@ -9,11 +9,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  clearOtpSessionToken,
   createAccountWithEmail,
   sendPasswordReset,
   sendVerificationEmail,
+  setOtpSessionToken,
   signInWithEmail,
-  signInWithEmailOtpToken,
   signInWithGoogle,
 } from '../lib/firebase.ts';
 import { GuardLogo } from './Logo.tsx';
@@ -81,6 +82,7 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
     resetMessages();
     setBusy(true);
     try {
+      clearOtpSessionToken();
       await signInWithGoogle();
       await onAuthenticated();
       onClose();
@@ -131,11 +133,11 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.customToken) {
+      if (!res.ok || !data.sessionToken) {
         setError(data.error || 'Unable to verify OTP.');
         return;
       }
-      await signInWithEmailOtpToken(data.customToken);
+      setOtpSessionToken(String(data.sessionToken));
       await onAuthenticated();
       setOtpSent(false);
       setOtpCode('');
@@ -160,6 +162,7 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
       }
 
       if (tab === 'signup') {
+        clearOtpSessionToken();
         const cred = await createAccountWithEmail(cleanEmail, password, fullName);
         await onAuthenticated();
         setPendingVerify(!cred.user.emailVerified);
@@ -169,6 +172,7 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
         return;
       }
 
+      clearOtpSessionToken();
       await signInWithEmail(cleanEmail, password);
       await onAuthenticated();
       onClose();

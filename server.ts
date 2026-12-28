@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -44,6 +45,7 @@ import {
   optionalAuth,
   requireAdmin,
   requireAuth,
+  signOtpSessionToken,
   upsertUserFromToken,
   type AuthRequest,
 } from './src/middleware/auth.ts';
@@ -345,7 +347,17 @@ async function bootstrap() {
         .values({ email, otpHash, expiresAt })
         .returning({ id: emailOtpCodes.id });
 
-      const fromAddress = (process.env['EMAIL_FROM'] || '').trim() || 'GUARD OF LIFE <onboarding@resend.dev>';
+      const rawFrom = (process.env['EMAIL_FROM'] || '')
+        .trim()
+        .replace(/^["']|["']$/g, '')
+        .trim();
+      const validFromRe =
+        /^(?:[^<>\r\n]+<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>|[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)$/;
+      const fromAddress =
+        rawFrom && validFromRe.test(rawFrom) ? rawFrom : 'GUARD OF LIFE <onboarding@resend.dev>';
+      if (rawFrom && fromAddress !== rawFrom) {
+        console.warn('EMAIL_FROM secret is not in valid format; using default Resend sender.');
+      }
       const mailRes = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -378,10 +390,13 @@ async function bootstrap() {
         const detail = await mailRes.json().catch(() => ({}));
         console.error('Resend OTP delivery error:', mailRes.status, detail);
         await db.delete(emailOtpCodes).where(eq(emailOtpCodes.id, inserted.id));
+        const rawMsg = typeof detail?.message === 'string' ? detail.message : '';
+        const isSandboxLimit = /only send testing emails/i.test(rawMsg);
         res.status(502).json({
-          error:
-            typeof detail?.message === 'string'
-              ? `Email provider error: ${detail.message}`
+          error: isSandboxLimit
+            ? 'Email OTP is currently in testing mode until a sender domain is verified. Please sign in with Continue with Google or Email & Password.'
+            : rawMsg
+              ? `Email provider error: ${rawMsg}`
               : 'Unable to deliver OTP email right now. Please check RESEND_API_KEY / EMAIL_FROM.',
         });
         return;
@@ -442,22 +457,26 @@ async function bootstrap() {
         .set({ consumedAt: new Date() })
         .where(eq(emailOtpCodes.id, row.id));
 
-      let fbUser;
-      try {
-        fbUser = await adminAuth.getUserByEmail(email);
-        if (!fbUser.emailVerified) {
-          fbUser = await adminAuth.updateUser(fbUser.uid, { emailVerified: true });
-        }
-      } catch {
-        fbUser = await adminAuth.createUser({
-          email,
-          emailVerified: true,
-          displayName: parsed.data.fullName || undefined,
-        });
-      }
+      const dbUser = await upsertUserFromToken({
+        uid: `otp:${crypto.createHash('sha256').update(email).digest('hex').slice(0, 24)}`,
+        email,
+        name: parsed.data.fullName || undefined,
+        email_verified: true,
+      });
 
-      const customToken = await adminAuth.createCustomToken(fbUser.uid);
-      res.json({ customToken });
+      const sessionToken = signOtpSessionToken({
+        uid: dbUser.uid,
+        email: dbUser.email,
+        fullName: dbUser.fullName || parsed.data.fullName || '',
+      });
+
+      res.json({
+        sessionToken,
+        user: {
+          ...dbUser,
+          emailVerified: true,
+        },
+      });
     } catch (error) {
       console.error('Verify email OTP error:', error);
       res.status(500).json({ error: 'Unable to verify OTP right now.' });
