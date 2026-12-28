@@ -5,6 +5,7 @@ import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -32,6 +33,9 @@ export async function createAccountWithEmail(email: string, password: string, fu
 
 export const signInWithEmail = (email: string, password: string) =>
   signInWithEmailAndPassword(auth, email, password);
+
+export const signInWithEmailOtpToken = (customToken: string) =>
+  signInWithCustomToken(auth, customToken);
 
 export async function sendVerificationEmail() {
   if (!auth.currentUser) throw new Error('Please sign in first.');

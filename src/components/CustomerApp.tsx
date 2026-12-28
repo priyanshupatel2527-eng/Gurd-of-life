@@ -1141,9 +1141,48 @@ export function CustomerApp({
             />
           </div>
 
+          {profile && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onChangeTab('bookings')}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0B1426] cursor-pointer"
+              >
+                My Orders & Booking History
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('saved')}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0B1426] cursor-pointer"
+              >
+                Saved Providers
+              </button>
+              {profile.role === 'provider' && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchRole('provider')}
+                  className="min-h-[40px] px-4 rounded-xl border border-[#C9A227] text-xs font-semibold text-[#0B1426] cursor-pointer"
+                >
+                  Provider Dashboard & KYC
+                </button>
+              )}
+              {profile.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchRole('admin')}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#C9A227] text-xs font-semibold text-[#0B1426] cursor-pointer"
+                >
+                  Owner Admin Console
+                </button>
+              )}
+            </div>
+          )}
+
           {!profile ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
-              <p className="text-sm text-slate-600">Sign in with your Google account to complete customer registration.</p>
+              <p className="text-sm text-slate-600">
+                Sign in with Google or Email OTP to view your profile, booking history, and orders.
+              </p>
               <button
                 type="button"
                 onClick={signIn}

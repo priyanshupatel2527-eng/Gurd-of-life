@@ -202,6 +202,24 @@ export function AdminDashboard({
     }
   };
 
+  const toggleCustomerVerify = async (id: number, idVerified: boolean) => {
+    try {
+      const res = await authFetch(`/api/admin/users/${id}/verify`, {
+        method: 'PATCH',
+        body: JSON.stringify({ idVerified }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setNotice(
+        res.ok
+          ? `Customer marked ${idVerified ? 'ID Verified' : 'Unverified'}.`
+          : data.error || 'Update failed.',
+      );
+      if (res.ok) loadSection();
+    } catch {
+      setNotice('Network error while updating customer verification.');
+    }
+  };
+
   const toggleUserSuspend = async (id: number, isSuspended: boolean) => {
     try {
       const res = await authFetch(`/api/admin/users/${id}/suspend`, {
@@ -414,6 +432,7 @@ export function AdminDashboard({
                   ['Google Maps API', integrations.googleMaps],
                   ['Razorpay Payment Gateway', integrations.razorpay],
                   ['Cashfree Payment Gateway', integrations.cashfree],
+                  ['Email OTP (Resend)', Boolean(integrations.emailOtp)],
                   ['SMS OTP Gateway', integrations.smsOtp],
                   ['Firebase Cloud Messaging', integrations.fcmPush],
                   ['Authorized Police 112 API', integrations.policeDispatchApi],
@@ -643,50 +662,94 @@ export function AdminDashboard({
         )}
 
         {section === 'customers' && (
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-500">
-                  <tr>
-                    <th className="text-left px-4 py-3">Name</th>
-                    <th className="text-left px-4 py-3">Email</th>
-                    <th className="text-left px-4 py-3">Role</th>
-                    <th className="text-left px-4 py-3">City</th>
-                    <th className="text-left px-4 py-3">Status</th>
-                    <th className="text-right px-4 py-3">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {usersList.map((u) => (
-                    <tr key={String(u.id)}>
-                      <td className="px-4 py-3 font-medium text-[#0B1426]">
-                        {String(u.fullName || '—')}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{String(u.email)}</td>
-                      <td className="px-4 py-3 uppercase text-slate-600">{String(u.role)}</td>
-                      <td className="px-4 py-3 text-slate-600">{String(u.city)}</td>
-                      <td className="px-4 py-3">
-                        {u.isSuspended
-                          ? 'Suspended'
-                          : u.dataDeletionRequested
-                            ? 'Deletion Requested'
-                            : 'Active'}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {u.role !== 'admin' && (
+          <div className="space-y-3">
+            <div>
+              <h1 className="font-display font-bold text-2xl text-[#0B1426]">
+                Customers & Users Verification
+              </h1>
+              <p className="text-xs text-slate-600 mt-1">
+                Review customer KYC summary (sensitive numbers remain masked), booking history count,
+                18+ consent, and verification status.
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="text-left px-4 py-3">User</th>
+                      <th className="text-left px-4 py-3">Role / City</th>
+                      <th className="text-left px-4 py-3">KYC Summary</th>
+                      <th className="text-center px-4 py-3">Orders</th>
+                      <th className="text-left px-4 py-3">Status</th>
+                      <th className="text-right px-4 py-3">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {usersList.map((u) => (
+                      <tr key={String(u.id)}>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#0B1426]">{String(u.fullName || '—')}</p>
+                          <p className="text-[11px] text-slate-500">{String(u.email)}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="uppercase font-semibold text-slate-700">{String(u.role)}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {String(u.city || '—')}
+                            {u.area ? `, ${String(u.area)}` : ''}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-[11px] text-slate-600 space-y-0.5">
+                          <p>
+                            Mobile: <span className="font-mono">{String(u.mobileMasked || '—')}</span>
+                          </p>
+                          <p>
+                            18+: {u.isAdultConfirmed ? 'Yes' : 'No'} · Consent:{' '}
+                            {u.consentGiven ? 'Yes' : 'No'} · Lang:{' '}
+                            {String(u.preferredLanguage || 'en').toUpperCase()}
+                          </p>
+                          {Boolean(u.emergencyContactName) && (
+                            <p>Emergency Contact: {String(u.emergencyContactName)}</p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-center font-mono font-semibold text-[#0B1426]">
+                          {Number(u.bookingCount ?? 0)}
+                        </td>
+                        <td className="px-4 py-3 space-y-0.5">
+                          <p className={u.idVerified ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-medium'}>
+                            {u.idVerified ? 'ID Verified' : 'Pending KYC'}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {u.isSuspended
+                              ? 'Suspended'
+                              : u.dataDeletionRequested
+                                ? 'Deletion Requested'
+                                : 'Active'}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
                           <button
                             type="button"
-                            onClick={() => toggleUserSuspend(Number(u.id), !Boolean(u.isSuspended))}
-                            className="text-xs font-semibold text-[#9E7C16] hover:underline cursor-pointer"
+                            onClick={() => toggleCustomerVerify(Number(u.id), !Boolean(u.idVerified))}
+                            className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
                           >
-                            {u.isSuspended ? 'Restore' : 'Suspend'}
+                            {u.idVerified ? 'Revoke' : 'Verify ID'}
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          {u.role !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() => toggleUserSuspend(Number(u.id), !Boolean(u.isSuspended))}
+                              className="text-xs font-semibold text-[#9E7C16] hover:underline cursor-pointer"
+                            >
+                              {u.isSuspended ? 'Restore' : 'Suspend'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

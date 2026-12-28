@@ -13,6 +13,7 @@ import {
   sendPasswordReset,
   sendVerificationEmail,
   signInWithEmail,
+  signInWithEmailOtpToken,
   signInWithGoogle,
 } from '../lib/firebase.ts';
 import { GuardLogo } from './Logo.tsx';
@@ -24,7 +25,7 @@ interface AuthModalProps {
   onOpenLegal?: (tab: string) => void;
 }
 
-type AuthTab = 'signin' | 'signup' | 'reset';
+type AuthTab = 'otp' | 'signin' | 'signup' | 'reset';
 
 function friendlyAuthError(err: unknown): string {
   const code =
@@ -57,10 +58,12 @@ function friendlyAuthError(err: unknown): string {
 }
 
 export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthModalProps) {
-  const [tab, setTab] = useState<AuthTab>('signin');
+  const [tab, setTab] = useState<AuthTab>('otp');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +83,62 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
     try {
       await signInWithGoogle();
       await onAuthenticated();
+      onClose();
+    } catch (err) {
+      setError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    setBusy(true);
+    try {
+      const res = await fetch('/api/auth/email-otp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Unable to send OTP email.');
+        return;
+      }
+      setOtpSent(true);
+      setOtpCode('');
+      setInfo('6-digit OTP sent to your email inbox. Check Spam/Junk if not visible (valid 10 min).');
+    } catch {
+      setError('Network error while sending OTP email.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    setBusy(true);
+    try {
+      const res = await fetch('/api/auth/email-otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          otp: otpCode.trim(),
+          fullName: fullName.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.customToken) {
+        setError(data.error || 'Unable to verify OTP.');
+        return;
+      }
+      await signInWithEmailOtpToken(data.customToken);
+      await onAuthenticated();
+      setOtpSent(false);
+      setOtpCode('');
       onClose();
     } catch (err) {
       setError(friendlyAuthError(err));
@@ -151,11 +210,13 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
         <div className="p-5 sm:p-6 space-y-5">
           <div>
             <h2 className="font-display font-bold text-xl text-[#0B1426]">
-              {tab === 'signup'
-                ? 'Create Account'
-                : tab === 'reset'
-                  ? 'Reset Password'
-                  : 'Sign In to GUARD OF LIFE'}
+              {tab === 'otp'
+                ? 'Sign In with Email OTP'
+                : tab === 'signup'
+                  ? 'Create Account'
+                  : tab === 'reset'
+                    ? 'Reset Password'
+                    : 'Sign In to GUARD OF LIFE'}
             </h2>
             <p className="text-xs text-slate-600 mt-1">
               One secure login for Customers, Service Providers / Job Seekers, and Admin.
@@ -226,130 +287,230 @@ export function AuthModal({ open, onClose, onAuthenticated, onOpenLegal }: AuthM
 
               {/* Tab Switcher */}
               {tab !== 'reset' && (
-                <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab('signin');
-                      resetMessages();
-                    }}
-                    className={`min-h-[36px] rounded-lg cursor-pointer transition-colors ${
-                      tab === 'signin' ? 'bg-white text-[#0B1426] shadow-sm' : 'text-slate-600'
-                    }`}
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab('signup');
-                      resetMessages();
-                    }}
-                    className={`min-h-[36px] rounded-lg cursor-pointer transition-colors ${
-                      tab === 'signup' ? 'bg-white text-[#0B1426] shadow-sm' : 'text-slate-600'
-                    }`}
-                  >
-                    Sign Up (New)
-                  </button>
+                <div className="grid grid-cols-3 p-1 rounded-xl bg-slate-100 text-xs font-semibold gap-1">
+                  {(
+                    [
+                      ['otp', 'Email OTP'],
+                      ['signin', 'Password'],
+                      ['signup', 'Sign Up'],
+                    ] as const
+                  ).map(([id, text]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setTab(id);
+                        setOtpSent(false);
+                        resetMessages();
+                      }}
+                      className={`min-h-[36px] rounded-lg cursor-pointer transition-colors ${
+                        tab === id ? 'bg-white text-[#0B1426] shadow-sm' : 'text-slate-600'
+                      }`}
+                    >
+                      {text}
+                    </button>
+                  ))}
                 </div>
               )}
 
-              <form onSubmit={handleEmailSubmit} className="space-y-3">
-                {tab === 'signup' && (
+              {tab === 'otp' ? (
+                <form
+                  onSubmit={otpSent ? handleVerifyOtp : handleSendOtp}
+                  className="space-y-3"
+                >
                   <div>
                     <label className="block text-xs font-semibold text-[#0B1426] mb-1">
-                      Full Name
-                    </label>
-                    <input
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your full name"
-                      className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#0B1426] mb-1">
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      required
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-slate-300 text-sm"
-                    />
-                  </div>
-                </div>
-
-                {tab !== 'reset' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[#0B1426] mb-1">
-                      Password
+                      Email Address
                     </label>
                     <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         required
-                        minLength={6}
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={tab === 'signup' ? 'Min 6 characters' : 'Enter your password'}
-                        className="w-full min-h-[44px] pl-3 pr-10 rounded-lg border border-slate-300 text-sm"
+                        type="email"
+                        disabled={otpSent}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-slate-300 text-sm disabled:bg-slate-50"
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 cursor-pointer"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
                     </div>
                   </div>
-                )}
 
-                {tab === 'signup' && (
-                  <p className="text-[11px] text-slate-600 leading-relaxed flex items-start gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#9E7C16] shrink-0 mt-0.5" />
+                  {!otpSent && (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#0B1426] mb-1">
+                        Full Name (optional for new users)
+                      </label>
+                      <input
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Your full name"
+                        className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  {otpSent && (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#0B1426] mb-1">
+                        6-Digit OTP from Email
+                      </label>
+                      <input
+                        required
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="123456"
+                        className="w-full min-h-[48px] px-3 rounded-lg border border-slate-300 text-center text-lg font-mono tracking-[0.4em]"
+                      />
+                    </div>
+                  )}
+
+                  {error && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
+                      {error}
+                    </div>
+                  )}
+                  {info && (
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 leading-relaxed">
+                      {info}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full min-h-[46px] rounded-xl bg-[#0B1426] hover:bg-[#13223D] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>{otpSent ? 'Verify OTP & Sign In' : 'Send 6-Digit Email OTP'}</span>
+                  </button>
+
+                  {otpSent && (
+                    <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpSent(false);
+                          setOtpCode('');
+                          resetMessages();
+                        }}
+                        className="hover:underline cursor-pointer"
+                      >
+                        Change Email
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={(e) => {
+                          void handleSendOtp(e as unknown as React.FormEvent);
+                        }}
+                        className="font-semibold text-[#9E7C16] hover:underline cursor-pointer"
+                      >
+                        Resend OTP
+                      </button>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <form onSubmit={handleEmailSubmit} className="space-y-3">
+                  {tab === 'signup' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#0B1426] mb-1">
+                        Full Name
+                      </label>
+                      <input
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Your full name"
+                        className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0B1426] mb-1">
+                      Email Address
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        required
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {tab !== 'reset' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#0B1426] mb-1">
+                        Password
+                      </label>
+                      <div className="relative">
+                        <input
+                          required
+                          minLength={6}
+                          type={showPassword ? 'text' : 'password'}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={tab === 'signup' ? 'Min 6 characters' : 'Enter your password'}
+                          className="w-full min-h-[44px] pl-3 pr-10 rounded-lg border border-slate-300 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {tab === 'signup' && (
+                    <p className="text-[11px] text-slate-600 leading-relaxed flex items-start gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#9E7C16] shrink-0 mt-0.5" />
+                      <span>
+                        Free email verification link will be sent directly to your inbox (no SMS
+                        charge).
+                      </span>
+                    </p>
+                  )}
+
+                  {error && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
+                      {error}
+                    </div>
+                  )}
+                  {info && (
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 leading-relaxed">
+                      {info}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full min-h-[46px] rounded-xl bg-[#0B1426] hover:bg-[#13223D] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>
-                      Free email verification link will be sent directly to your inbox (no SMS
-                      charge).
+                      {tab === 'signup'
+                        ? 'Create Account & Send Verification'
+                        : tab === 'reset'
+                          ? 'Send Password Reset Link'
+                          : 'Sign In with Email'}
                     </span>
-                  </p>
-                )}
-
-                {error && (
-                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
-                    {error}
-                  </div>
-                )}
-                {info && (
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 leading-relaxed">
-                    {info}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full min-h-[46px] rounded-xl bg-[#0B1426] hover:bg-[#13223D] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>
-                    {tab === 'signup'
-                      ? 'Create Account & Send Verification'
-                      : tab === 'reset'
-                        ? 'Send Password Reset Link'
-                        : 'Sign In with Email'}
-                  </span>
-                </button>
-              </form>
+                  </button>
+                </form>
+              )}
 
               <div className="flex items-center justify-between text-xs text-slate-600">
                 {tab === 'reset' ? (

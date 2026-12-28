@@ -43,6 +43,7 @@ export interface IntegrationStatus {
   razorpay: boolean;
   cashfree: boolean;
   smsOtp: boolean;
+  emailOtp?: boolean;
   fcmPush: boolean;
   policeDispatchApi: boolean;
 }

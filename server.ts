@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './src/db/index.ts';
 import {
@@ -14,6 +14,7 @@ import {
   bookingProviders,
   bookings,
   complaints,
+  emailOtpCodes,
   emergencyIncidents,
   messages,
   notifications,
@@ -197,7 +198,15 @@ async function bootstrap() {
   app.use(express.json({ limit: '2mb' }));
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    const pathname = (req.url || '').split('?')[0];
+    if (pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    }
+  });
 
   wss.on('connection', (ws: RealtimeClient) => {
     ws.isAlive = true;
@@ -266,6 +275,7 @@ async function bootstrap() {
         razorpay: Boolean(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET']),
         cashfree: Boolean(process.env['CASHFREE_APP_ID'] && process.env['CASHFREE_SECRET_KEY']),
         smsOtp: Boolean(process.env['SMS_GATEWAY_API_KEY']),
+        emailOtp: Boolean(process.env['RESEND_API_KEY']),
         fcmPush: Boolean(process.env['FCM_SERVER_KEY']),
         policeDispatchApi: false,
       };
@@ -286,6 +296,171 @@ async function bootstrap() {
     } catch (error) {
       console.error('Bootstrap error:', error);
       res.status(500).json({ error: 'Unable to load platform data. Please retry.' });
+    }
+  });
+
+  // ── Real 6-Digit Email OTP Sign-In (Resend API + PostgreSQL + Firebase Custom Token) ──
+  app.post('/api/auth/email-otp/send', async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        email: z.string().trim().email().max(160),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+
+      const apiKey = (process.env['RESEND_API_KEY'] || '').trim();
+      if (!apiKey) {
+        res.status(503).json({
+          error:
+            'Email OTP sending is not activated yet. Add RESEND_API_KEY in Settings → Secrets (free tier available at resend.com), or sign in with Google.',
+        });
+        return;
+      }
+
+      const email = parsed.data.email.toLowerCase();
+      const [latest] = await db
+        .select()
+        .from(emailOtpCodes)
+        .where(eq(emailOtpCodes.email, email))
+        .orderBy(desc(emailOtpCodes.createdAt))
+        .limit(1);
+
+      if (latest && Date.now() - latest.createdAt.getTime() < 60_000) {
+        const waitSec = Math.ceil((60_000 - (Date.now() - latest.createdAt.getTime())) / 1000);
+        res.status(429).json({
+          error: `Please wait ${waitSec}s before requesting another OTP.`,
+        });
+        return;
+      }
+
+      const otp = generateOtp();
+      const otpHash = hashSecret(otp);
+      const expiresAt = new Date(Date.now() + 10 * 60_000);
+
+      const [inserted] = await db
+        .insert(emailOtpCodes)
+        .values({ email, otpHash, expiresAt })
+        .returning({ id: emailOtpCodes.id });
+
+      const fromAddress = (process.env['EMAIL_FROM'] || '').trim() || 'GUARD OF LIFE <onboarding@resend.dev>';
+      const mailRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [email],
+          subject: 'Your GUARD OF LIFE Sign-In OTP',
+          html: `
+            <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+              <div style="background:#0B1426;color:#DFBC4F;padding:20px 24px;">
+                <h2 style="margin:0;font-size:18px;letter-spacing:0.5px;">GUARD OF LIFE</h2>
+                <p style="margin:4px 0 0;color:#cbd5e1;font-size:12px;">Your Safety. Your Support. Your Companion.</p>
+              </div>
+              <div style="padding:24px;color:#0B1426;">
+                <p style="margin:0 0 12px;font-size:14px;">Use this one-time password to sign in to your account:</p>
+                <div style="font-size:32px;font-weight:700;letter-spacing:8px;text-align:center;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:16px;font-family:monospace;">
+                  ${otp}
+                </div>
+                <p style="margin:16px 0 0;font-size:12px;color:#475569;">This OTP expires in <strong>10 minutes</strong>. Never share it with anyone.</p>
+              </div>
+            </div>
+          `,
+        }),
+      });
+
+      if (!mailRes.ok) {
+        const detail = await mailRes.json().catch(() => ({}));
+        console.error('Resend OTP delivery error:', mailRes.status, detail);
+        await db.delete(emailOtpCodes).where(eq(emailOtpCodes.id, inserted.id));
+        res.status(502).json({
+          error:
+            typeof detail?.message === 'string'
+              ? `Email provider error: ${detail.message}`
+              : 'Unable to deliver OTP email right now. Please check RESEND_API_KEY / EMAIL_FROM.',
+        });
+        return;
+      }
+
+      res.json({ sent: true, expiresInSeconds: 600 });
+    } catch (error) {
+      console.error('Send email OTP error:', error);
+      res.status(500).json({ error: 'Unable to send email OTP.' });
+    }
+  });
+
+  app.post('/api/auth/email-otp/verify', async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        email: z.string().trim().email().max(160),
+        otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit OTP code.'),
+        fullName: z.string().trim().max(120).optional().default(''),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP request.' });
+        return;
+      }
+
+      const email = parsed.data.email.toLowerCase();
+      const [row] = await db
+        .select()
+        .from(emailOtpCodes)
+        .where(and(eq(emailOtpCodes.email, email), isNull(emailOtpCodes.consumedAt)))
+        .orderBy(desc(emailOtpCodes.createdAt))
+        .limit(1);
+
+      if (!row) {
+        res.status(400).json({ error: 'No active OTP found for this email. Please request a new OTP.' });
+        return;
+      }
+      if (row.expiresAt.getTime() < Date.now()) {
+        res.status(400).json({ error: 'This OTP has expired. Please request a new OTP.' });
+        return;
+      }
+      if (row.attempts >= 5) {
+        res.status(429).json({ error: 'Too many wrong attempts. Please request a new OTP.' });
+        return;
+      }
+
+      if (!verifySecret(parsed.data.otp, row.otpHash)) {
+        await db
+          .update(emailOtpCodes)
+          .set({ attempts: row.attempts + 1 })
+          .where(eq(emailOtpCodes.id, row.id));
+        res.status(400).json({ error: 'Incorrect OTP. Please double-check your inbox and try again.' });
+        return;
+      }
+
+      await db
+        .update(emailOtpCodes)
+        .set({ consumedAt: new Date() })
+        .where(eq(emailOtpCodes.id, row.id));
+
+      let fbUser;
+      try {
+        fbUser = await adminAuth.getUserByEmail(email);
+        if (!fbUser.emailVerified) {
+          fbUser = await adminAuth.updateUser(fbUser.uid, { emailVerified: true });
+        }
+      } catch {
+        fbUser = await adminAuth.createUser({
+          email,
+          emailVerified: true,
+          displayName: parsed.data.fullName || undefined,
+        });
+      }
+
+      const customToken = await adminAuth.createCustomToken(fbUser.uid);
+      res.json({ customToken });
+    } catch (error) {
+      console.error('Verify email OTP error:', error);
+      res.status(500).json({ error: 'Unable to verify OTP right now.' });
     }
   });
 
@@ -2091,25 +2266,99 @@ async function bootstrap() {
 
   app.get('/api/admin/users', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
     try {
-      const rows = await db
-        .select({
-          id: users.id,
-          email: users.email,
-          fullName: users.fullName,
-          role: users.role,
-          city: users.city,
-          gender: users.gender,
-          idVerified: users.idVerified,
-          isSuspended: users.isSuspended,
-          dataDeletionRequested: users.dataDeletionRequested,
-          createdAt: users.createdAt,
-        })
-        .from(users)
-        .orderBy(desc(users.createdAt));
-      res.json({ users: rows });
+      const [rows, allBookings] = await Promise.all([
+        db
+          .select({
+            id: users.id,
+            email: users.email,
+            fullName: users.fullName,
+            mobile: users.mobile,
+            mobileVerified: users.mobileVerified,
+            role: users.role,
+            city: users.city,
+            area: users.area,
+            gender: users.gender,
+            preferredLanguage: users.preferredLanguage,
+            isAdultConfirmed: users.isAdultConfirmed,
+            consentGiven: users.consentGiven,
+            emergencyContactName: users.emergencyContactName,
+            idVerified: users.idVerified,
+            isSuspended: users.isSuspended,
+            dataDeletionRequested: users.dataDeletionRequested,
+            createdAt: users.createdAt,
+          })
+          .from(users)
+          .orderBy(desc(users.createdAt)),
+        db.select({ customerId: bookings.customerId }).from(bookings),
+      ]);
+      const countMap = new Map<number, number>();
+      for (const b of allBookings) {
+        countMap.set(b.customerId, (countMap.get(b.customerId) ?? 0) + 1);
+      }
+      res.json({
+        users: rows.map((u) => ({
+          id: u.id,
+          email: u.email,
+          fullName: u.fullName,
+          mobileMasked: u.mobile ? maskIdentifier(u.mobile, 4) : '',
+          mobileVerified: u.mobileVerified,
+          role: u.role,
+          city: u.city,
+          area: u.area,
+          gender: u.gender,
+          preferredLanguage: u.preferredLanguage,
+          isAdultConfirmed: u.isAdultConfirmed,
+          consentGiven: u.consentGiven,
+          emergencyContactName: u.emergencyContactName,
+          idVerified: u.idVerified,
+          isSuspended: u.isSuspended,
+          dataDeletionRequested: u.dataDeletionRequested,
+          bookingCount: countMap.get(u.id) ?? 0,
+          createdAt: u.createdAt,
+        })),
+      });
     } catch (error) {
       console.error('Admin users error:', error);
       res.status(500).json({ error: 'Unable to fetch users.' });
+    }
+  });
+
+  app.patch('/api/admin/users/:id/verify', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid user ID.' });
+        return;
+      }
+      const idVerified = Boolean(req.body?.idVerified);
+      const [updated] = await db
+        .update(users)
+        .set({ idVerified, updatedAt: new Date() })
+        .where(eq(users.id, id))
+        .returning({ id: users.id, idVerified: users.idVerified, email: users.email });
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      await writeAudit(
+        { id: req.dbUser!.id, email: req.dbUser!.email },
+        idVerified ? 'CUSTOMER_VERIFIED' : 'CUSTOMER_UNVERIFIED',
+        'user',
+        id,
+        `Updated customer ID verification flag to ${idVerified}`,
+      );
+      await pushNotification(
+        id,
+        idVerified ? 'Account Verified' : 'Verification Updated',
+        idVerified
+          ? 'Your GUARD OF LIFE account has been verified by the operations team.'
+          : 'Your account verification status was updated. Check Profile Settings for details.',
+        'verification',
+      );
+      res.json({ user: updated });
+    } catch (error) {
+      console.error('Admin verify customer error:', error);
+      res.status(500).json({ error: 'Unable to update customer verification.' });
     }
   });
 
@@ -2639,7 +2888,14 @@ async function bootstrap() {
   // ── Vite Dev Middleware / Production Static Serve ────────────────────
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: {
+          server,
+          path: '/__vite_ws',
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

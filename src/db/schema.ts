@@ -349,3 +349,13 @@ export const auditLogs = pgTable('audit_logs', {
   details: text('details').notNull().default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const emailOtpCodes = pgTable('email_otp_codes', {
+  id: serial('id').primaryKey(),
+  email: text('email').notNull(),
+  otpHash: text('otp_hash').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  expiresAt: timestamp('expires_at').notNull(),
+  consumedAt: timestamp('consumed_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
