@@ -2887,6 +2887,18 @@ async function bootstrap() {
 
   // ── Vite Dev Middleware / Production Static Serve ────────────────────
   if (process.env.NODE_ENV !== 'production') {
+    app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send('export default function registerDevSW() {}\n');
+    });
+    app.get('/dev-sw.js', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(
+        "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', () => self.registration.unregister());\n",
+      );
+    });
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
