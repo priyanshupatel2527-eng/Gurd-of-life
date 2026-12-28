@@ -33,6 +33,21 @@ type AdminSection =
   | 'config'
   | 'audit';
 
+function formatDateTime(value: unknown): string {
+  if (!value) return '—';
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return '—';
+  return `${date.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  })} IST`;
+}
+
 export function AdminDashboard({
   integrations,
   onConfigUpdated,
@@ -128,9 +143,8 @@ export function AdminDashboard({
         <h1 className="font-display font-bold text-xl text-[#0B1426]">Administrator Access Required</h1>
         <p className="text-sm text-slate-600 leading-relaxed">
           You are currently signed in as <strong>{profile.email}</strong> (role:{' '}
-          <strong className="uppercase">{profile.role}</strong>), which does not have admin access.
-          Switch to your authorized administrator Google account (e.g.{' '}
-          <strong className="font-mono text-xs">manshuusystuum@gmail.com</strong>).
+          <strong className="uppercase">{profile.role}</strong>), which does not have administrator
+          access. Sign in with the authorized owner account to continue.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <button
@@ -760,6 +774,7 @@ export function AdminDashboard({
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 text-slate-500">
                   <tr>
+                    <th className="text-left px-4 py-3">Date &amp; Time</th>
                     <th className="text-left px-4 py-3">Code</th>
                     <th className="text-left px-4 py-3">Service</th>
                     <th className="text-left px-4 py-3">City</th>
@@ -771,6 +786,9 @@ export function AdminDashboard({
                 <tbody className="divide-y divide-slate-100">
                   {bookingsList.map((b) => (
                     <tr key={String(b.id)}>
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-600 font-mono text-[11px]">
+                        {formatDateTime(b.createdAt)}
+                      </td>
                       <td className="px-4 py-3 font-mono">{String(b.bookingCode)}</td>
                       <td className="px-4 py-3">{String(b.serviceName)}</td>
                       <td className="px-4 py-3">{String(b.city)}</td>
@@ -787,7 +805,7 @@ export function AdminDashboard({
                   ))}
                   {bookingsList.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                         No bookings created yet.
                       </td>
                     </tr>
@@ -815,7 +833,11 @@ export function AdminDashboard({
                       <p className="font-mono text-xs text-red-700 font-semibold">
                         {inc.incidentCode} · {statusLabel(inc.status)}
                       </p>
-                      <h3 className="font-display font-bold text-base text-[#0B1426]">
+                      <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                        {formatDateTime(inc.createdAt)}
+                        {inc.resolvedAt ? ` · Resolved: ${formatDateTime(inc.resolvedAt)}` : ''}
+                      </p>
+                      <h3 className="font-display font-bold text-base text-[#0B1426] mt-0.5">
                         {inc.reporterName} ({inc.reporterRole})
                       </h3>
                       <p className="text-xs text-slate-600">{inc.locationLabel}</p>
@@ -854,6 +876,7 @@ export function AdminDashboard({
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 text-slate-500">
                   <tr>
+                    <th className="text-left px-4 py-3">Date &amp; Time</th>
                     <th className="text-left px-4 py-3">Ref</th>
                     <th className="text-left px-4 py-3">Status</th>
                     <th className="text-right px-4 py-3">Amount</th>
@@ -863,6 +886,9 @@ export function AdminDashboard({
                 <tbody className="divide-y divide-slate-100">
                   {payouts.map((po) => (
                     <tr key={String(po.id)}>
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-600 font-mono text-[11px]">
+                        {formatDateTime(po.createdAt)}
+                      </td>
                       <td className="px-4 py-3 font-mono">{String(po.referenceCode)}</td>
                       <td className="px-4 py-3">{statusLabel(String(po.status))}</td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums">
@@ -883,7 +909,7 @@ export function AdminDashboard({
                   ))}
                   {payouts.length === 0 && (
                     <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
                         No payout requests pending.
                       </td>
                     </tr>
@@ -906,6 +932,9 @@ export function AdminDashboard({
                 >
                   <div>
                     <p className="font-semibold text-[#0B1426] uppercase">{String(c.category)}</p>
+                    <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                      {formatDateTime(c.createdAt)}
+                    </p>
                     <p className="text-slate-700 mt-1">{String(c.description)}</p>
                     <p className={`mt-1 font-medium ${statusColorClass(cstatus)}`}>
                       Status: {statusLabel(cstatus)}
@@ -1114,6 +1143,7 @@ export function AdminDashboard({
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 text-slate-500">
                   <tr>
+                    <th className="text-left px-4 py-3">Date &amp; Time</th>
                     <th className="text-left px-4 py-3">Action</th>
                     <th className="text-left px-4 py-3">Actor</th>
                     <th className="text-left px-4 py-3">Details</th>
@@ -1122,11 +1152,21 @@ export function AdminDashboard({
                 <tbody className="divide-y divide-slate-100">
                   {auditLogs.map((log) => (
                     <tr key={String(log.id)}>
+                      <td className="px-4 py-2.5 whitespace-nowrap font-mono text-[11px] text-slate-600">
+                        {formatDateTime(log.createdAt)}
+                      </td>
                       <td className="px-4 py-2.5 font-mono text-[#0B1426]">{String(log.action)}</td>
                       <td className="px-4 py-2.5 text-slate-600">{String(log.actorEmail)}</td>
                       <td className="px-4 py-2.5 text-slate-600">{String(log.details)}</td>
                     </tr>
                   ))}
+                  {auditLogs.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                        No audit events recorded yet.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

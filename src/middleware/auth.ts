@@ -26,7 +26,9 @@ export async function upsertUserFromToken(decoded: DecodedIdToken): Promise<DbUs
     typeof decoded.name === 'string' && decoded.name.trim() ? decoded.name.trim() : '';
   const picture =
     typeof decoded.picture === 'string' && decoded.picture.trim() ? decoded.picture.trim() : '';
-  const isOwnerAdmin = Boolean(email && ADMIN_EMAILS.has(email));
+  const isOwnerAdmin = Boolean(
+    email && ADMIN_EMAILS.has(email) && decoded.email_verified === true,
+  );
 
   try {
     const existing = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
@@ -39,6 +41,10 @@ export async function upsertUserFromToken(decoded: DecodedIdToken): Promise<DbUs
           .where(eq(users.id, current.id))
           .returning();
         return updated[0];
+      }
+      // Never expose admin role to an unverified session or non-owner email.
+      if (current.role === 'admin' && !isOwnerAdmin) {
+        return { ...current, role: 'customer' };
       }
       return current;
     }
@@ -130,7 +136,11 @@ export function requireAdmin(
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  if (req.dbUser.role !== 'admin') {
+  const email = (req.firebaseUser?.email ?? '').toLowerCase();
+  const isVerifiedOwner = Boolean(
+    email && ADMIN_EMAILS.has(email) && req.firebaseUser?.email_verified === true,
+  );
+  if (req.dbUser.role !== 'admin' || !isVerifiedOwner) {
     res.status(403).json({ error: 'Administrator access required.' });
     return;
   }
